@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>I love you</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#07000f}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Сердце из надписей I love you"></canvas>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const TAU = Math.PI * 2, TOTAL = 16.8;
+const clamp = x => Math.max(0, Math.min(1, x));
+const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const rnd = (a = 0, b = 1) => a + Math.random() * (b - a);
+let W, H, S, cx, cy, dpr, parts, sprites, glow, start = performance.now();
+
+// Контур сердца: s = 0 во впадине сверху, 0.5 в нижней точке
+function heart(s) {
+  const t = s * TAU;
+  return [16 * Math.sin(t) ** 3,
+    -(13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t)) - 2.5];
+}
+
+function sprite(text, px, color) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  const font = `${px * dpr}px Consolas, Menlo, monospace`;
+  x.font = font;
+  c.width = Math.ceil(x.measureText(text).width) + 8;
+  c.height = Math.ceil(px * dpr * 1.5) + 8;
+  x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.shadowColor = color; x.shadowBlur = 5 * dpr; x.fillStyle = color;
+  x.fillText(text, c.width / 2, c.height / 2);
+  return c;
+}
+
+function build() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.width = cv.clientWidth * dpr;
+  H = cv.height = cv.clientHeight * dpr;
+  S = Math.min(W * 0.9 / 32, H * 0.6 / 29);
+  cx = W / 2; cy = H / 2;
+  const u = S / dpr / 20;
+  const colors = ['#7c3aed', '#a855f7', '#d8b4fe', '#e879f9'];
+  sprites = [];
+  for (const px of [7, 9, 12])
+    for (const col of colors)
+      sprites.push(sprite('I Love You', Math.max(5, px * u), col));
+
+  parts = [];
+  const add = (x, y, born, alpha) => parts.push({
+    x, y, born, alpha, ph: rnd(0, TAU),
+    img: sprites[Math.floor(rnd(0, sprites.length))],
+    out: 13 + 1.3 * clamp((y + 12) / 29) + rnd(0, 0.2)
+  });
+  for (let i = 0; i < 650; i++) {          // контур
+    const s = Math.random(), [x, y] = heart(s), k = rnd(0.93, 1);
+    add(x * k, y * k, 1.5 + 4.5 * Math.min(s, 1 - s) * 2, rnd(0.5, 0.9));
+  }
+  for (let i = 0; i < 900; i++) {          // заполнение
+    const [x, y] = heart(Math.random()), k = Math.sqrt(Math.random()) * 0.92;
+    add(x * k, y * k, 6.6 + 2.4 * (1 - k) + rnd(0, 0.3), rnd(0.1, 0.35));
+  }
+
+  glow = document.createElement('canvas');
+  glow.width = glow.height = 128;
+  const x = glow.getContext('2d'), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, '#faf5ff'); gr.addColorStop(0.15, '#a855f7aa'); gr.addColorStop(1, '#7c3aed00');
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+}
+
+function dot(x, y, r, a) {
+  g.globalAlpha = clamp(a);
+  g.drawImage(glow, x - r, y - r, r * 2, r * 2);
+}
+
+function frame(now) {
+  const T = ((now - start) / 1000) % TOTAL;
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1; g.fillStyle = '#07000f'; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+
+  const alive = ease((T - 6.8) / 1.8) * (1 - ease((T - 13) / 1.2));
+  const ph = T % (60 / 68);
+  const thump = t => t > 0 ? (t / 0.1) * Math.exp(1 - t / 0.1) : 0;
+  const beat = (thump(ph) + 0.55 * thump(ph - 0.24)) * alive;
+  const scale = S * (1 + 0.032 * beat);
+
+  dot(cx, cy, S * 24, 0.22 * alive);
+  const title = ease((T - 10) / 1.5) * (1 - ease((T - 12.85) / 0.65));
+
+  for (const p of parts) {
+    const age = T - p.born;
+    if (age < 0) continue;
+    const gone = ease((T - p.out) / 0.5);
+    if (gone >= 1) continue;
+    const x = cx + p.x * scale + Math.sin(T * 1.3 + p.ph) * 2 * dpr;
+    const y = cy + p.y * scale + Math.cos(T + p.ph) * 2 * dpr - gone * 40 * dpr;
+    const under = title * Math.exp(-(((x - cx) / (S * 10)) ** 2 + ((y - cy) / (S * 3)) ** 2));
+    g.globalAlpha = clamp(p.alpha * ease(age / 0.5) * (1 - gone) *
+      (1 + 0.2 * Math.sin(T * 2.3 + p.ph)) * (1 - 0.8 * under));
+    g.drawImage(p.img, x - p.img.width / 2, y - p.img.height / 2);
+  }
+
+  // Две светящиеся кисти рисуют сердце
+  if (T < 1.5) {
+    const k = ease((T - 0.15) / 1.35), [, top] = heart(0);
+    dot(cx, cy + S * (18 + (top - 18) * k), S * 2.5, T);
+  } else if (T < 6.2) {
+    for (let j = 0; j < 14; j++) {          // хвост
+      const e = 0.5 * ease((T - j * 0.025 - 1.5) / 4.5);
+      for (const s of [e, 1 - e]) {
+        const [x, y] = heart(s);
+        dot(cx + x * S, cy + y * S, S * 2.5 * (1 - j / 16), (1 - j / 14) * (1 - ease((T - 6) / 0.2)));
+      }
+    }
+  }
+  if (T > 6 && T < 7) dot(cx, cy + heart(0.5)[1] * S, S * 12, 1 - (T - 6));
+
+  if (title > 0) {
+    g.globalAlpha = title;
+    g.font = `${S * 4}px Georgia, serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = '#7c3aed'; g.shadowBlur = 24 * dpr; g.fillStyle = '#e9d5ff';
+    g.fillText('I love you', cx, cy + (1 - title) * S);
+    g.shadowBlur = 0;
+  }
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', build);
+addEventListener('pointerdown', () => start = performance.now());   // тап: заново
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
